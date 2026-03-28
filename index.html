@@ -1,0 +1,1634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Winsey's Birthday Valley 🐱</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  background: #0a0010;
+  display: flex; align-items: center; justify-content: center;
+  width: 100vw; height: 100vh; overflow: hidden;
+  font-family: monospace;
+}
+#wrapper {
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+}
+canvas {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+}
+/* title screen drawn on canvas — no HTML overlay needed */
+/* ── Music button ── */
+#music-btn {
+  position: absolute;
+  bottom: 10px; right: 10px;
+  background: rgba(8,0,18,0.88);
+  border: 2px solid #c9a84c;
+  color: #c9a84c;
+  font-family: monospace;
+  font-size: 8px;
+  padding: 5px 10px;
+  cursor: pointer;
+  letter-spacing: 0.15em;
+  display: none;
+  z-index: 30;
+  image-rendering: pixelated;
+  outline: none;
+}
+#music-btn:hover { background: rgba(201,168,76,0.18); }
+/* ── HUD canvas overlay ── */
+#hud {
+  position: absolute; top: 0; left: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+  display: none;
+}
+</style>
+</head>
+<body>
+<div id="wrapper">
+  <canvas id="gc"></canvas>
+  <canvas id="hud"></canvas>
+  <audio id="bgm" loop src="./baby-tee.mp3"></audio>
+  <button id="music-btn" onclick="toggleMusic()">♪ PAUSE</button>
+
+</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+//  WINSEY'S BIRTHDAY VALLEY  —  A Stardew Valley-style game
+//  Birthday gift for 吴颖婵 (Winsey Wu) turning 24, March 28
+// ═══════════════════════════════════════════════════════════
+
+// ─── Canvas & Scale ─────────────────────────────────────────
+const BASE_W = 640, BASE_H = 400;
+const gc = document.getElementById('gc');
+const hudC = document.getElementById('hud');
+const ctx = gc.getContext('2d');
+const hctx = hudC.getContext('2d');
+let SCALE = 1;
+
+function resizeCanvas() {
+  const sw = window.innerWidth / BASE_W;
+  const sh = window.innerHeight / BASE_H;
+  SCALE = Math.min(sw, sh);
+  const dw = Math.floor(BASE_W * SCALE);
+  const dh = Math.floor(BASE_H * SCALE);
+  gc.width  = hudC.width  = dw;
+  gc.height = hudC.height = dh;
+  gc.style.width = hudC.style.width = dw + 'px';
+  gc.style.height = hudC.style.height = dh + 'px';
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  hctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  hctx.imageSmoothingEnabled = false;
+  document.getElementById('wrapper').style.width  = dw + 'px';
+  document.getElementById('wrapper').style.height = dh + 'px';
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// ─── Preload assets ─────────────────────────────────────────
+const winseyImg = new Image();
+winseyImg.src = './winsey.png';
+
+// ─── Tile definitions ───────────────────────────────────────
+const TILE = 16;
+const T = {
+  VOID:0, GRASS:1, DARK_GRASS:2, WOOD:3, STONE:4, SNOW:5,
+  STAGE:6, TREE:7, WALL:8, PATH:9, FLOWER:10, WATER:11,
+  CLIFF:12, SNOW_TREE:13, CABIN_WALL:14, CABIN_FLOOR:15,
+  STAGE_LIGHT:16, MEADOW:17, PLANK:18, FENCE:19, CROP:20,
+};
+const SOLID = new Set([T.VOID,T.TREE,T.WALL,T.CLIFF,T.SNOW_TREE,T.CABIN_WALL,T.FENCE]);
+
+// ─── Map: 40 × 25 tiles ─────────────────────────────────────
+// Zones: Forest(top), Town(mid), Cabin(left), Stage(right), Meadow(bottom)
+const MW = 40, MH = 25;
+const RAW_MAP = [
+// 0         1         2         3         4
+// 0123456789012345678901234567890123456789
+  'FFFFFFTTTTTTTTTTTTTTTTTTTTTTTTTTTTFFFFF', // 0  forest/snow
+  'FFFTTTT55555555555555555555555555TTTFFF', // 1
+  'FFTTT5555555TTTTT5555TTTTT55555555TTFF', // 2
+  'FTTT55555555T55555555555T5555555555TTF', // 3
+  'FTT55555T555555555P55555555T5555555TTF', // 4  P=path start
+  'FT55555555555555PPPPP55555555555555TFF', // 5
+  'F5555555555555PPPGGGPPP5555555555555F', // 6
+  'F5555555555PPPGGGGGGGGPPP55555555555F', // 7
+  '55555555PPPGGGGGGGGGGGGPPP5555555555',  // 8  town starts
+  'PPPPPPPPGGGGGGGGGGGGGGGGGGGPPPPPPPPPP', // 9  main path
+  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG', // 10 grass
+  'GGGGGGG9999G99999G9999999GGG9999GGGGG', // 11 stone paths
+  'GGGGG9999999G99K9G99999999G9999G99GGG', // 12 K=cake center
+  'GGGGGGG9999G99999G9999999GGG9999GGGGG', // 13
+  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG', // 14 grass
+  'CCCCCCCGGGGGGGGGGGGGGGGGGGGGGGGGCCCCC', // 15 C=cabin wall top
+  'CFFFFFFF333333333333333333FFFFFFCCCCC', // 16 cabin floor
+  'CFFFFFFF333333333333333333FFFFFFCCCCC', // 17
+  'CCCCCCCGGGGGGGGGGGGGGGGGGGGGGGGGCCCCC', // 18 cabin wall bot
+  'GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG', // 19
+  'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD', // 20 D=dark_grass meadow
+  'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD', // 21
+  'DDDDDDDDDDDDDDDDWWWWWWWDDDDDDDDDDDDDD', // 22 W=water
+  'DDDDDDDDDDDDDDDDWWWWWWWDDDDDDDDDDDDDD', // 23
+  'DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD', // 24
+];
+
+// Convert char map to tile IDs
+const MAP_DATA = [];
+const CHAR_MAP = {
+  '0': T.VOID, 'F': T.SNOW, 'T': T.SNOW_TREE, '5': T.SNOW,
+  'P': T.PATH, 'G': T.GRASS, '9': T.STONE, 'K': T.STONE,
+  'C': T.CABIN_WALL, 'f': T.CABIN_FLOOR, '3': T.CABIN_FLOOR,
+  'D': T.DARK_GRASS, 'W': T.WATER, ' ': T.GRASS,
+  'S': T.STAGE, 'L': T.STAGE_LIGHT, 'M': T.MEADOW,
+};
+for (let y = 0; y < MH; y++) {
+  MAP_DATA[y] = [];
+  const row = RAW_MAP[y] || '';
+  for (let x = 0; x < MW; x++) {
+    const ch = row[x] || 'G';
+    MAP_DATA[y][x] = CHAR_MAP[ch] !== undefined ? CHAR_MAP[ch] : T.GRASS;
+  }
+}
+// Override specific cells
+MAP_DATA[12][18] = T.STONE; // cake location
+
+// ─── Tile Rendering ─────────────────────────────────────────
+// Each tile drawn as pixel art using fillRect calls
+function drawTile(c, px, py, type, wx, wy) {
+  const T16 = TILE;
+  // base fill
+  const bases = {
+    [T.VOID]: '#050008',
+    [T.GRASS]: '#5a8a38',
+    [T.DARK_GRASS]: '#283820',
+    [T.WOOD]: '#8b5e3c',
+    [T.STONE]: '#888070',
+    [T.SNOW]: '#d0e4f0',
+    [T.STAGE]: '#1e1230',
+    [T.TREE]: '#2a5a18',
+    [T.WALL]: '#6a4a30',
+    [T.PATH]: '#c0a870',
+    [T.FLOWER]: '#5a8a38',
+    [T.WATER]: '#1a408a',
+    [T.CLIFF]: '#7a5a38',
+    [T.SNOW_TREE]: '#d0e4f0',
+    [T.CABIN_WALL]: '#6a4a2a',
+    [T.CABIN_FLOOR]: '#a07040',
+    [T.STAGE_LIGHT]: '#2a1848',
+    [T.MEADOW]: '#2a3818',
+    [T.PLANK]: '#8b5e3c',
+    [T.FENCE]: '#a07040',
+    [T.CROP]: '#3a5a28',
+  };
+  c.fillStyle = bases[type] || '#5a8a38';
+  c.fillRect(px, py, T16, T16);
+
+  // Tile-specific detail pixels
+  switch(type) {
+    case T.GRASS: {
+      // Grass blades
+      const h = hashXY(wx,wy);
+      c.fillStyle = '#4a7a28';
+      c.fillRect(px+2+(h%3), py+1, 1, 3);
+      c.fillRect(px+8+(h%4), py+2, 1, 4);
+      c.fillRect(px+13+(h%2), py+1, 1, 3);
+      c.fillStyle = '#70a848';
+      c.fillRect(px+5+(h%5), py+0, 1, 2);
+      break;
+    }
+    case T.STONE: {
+      c.fillStyle = '#a09880';
+      c.fillRect(px,  py,  8, 7);
+      c.fillRect(px+8,py+7,8,8);
+      c.fillStyle = '#6a6050';
+      c.fillRect(px,  py+7, 8,1);
+      c.fillRect(px+8,py,  8,1);
+      c.fillRect(px+8,py+14,8,1);
+      break;
+    }
+    case T.PATH: {
+      c.fillStyle = '#d4bc90';
+      c.fillRect(px+1, py+1, T16-2, T16-2);
+      c.fillStyle = '#b09470';
+      c.fillRect(px+3, py+4, 2, 2);
+      c.fillRect(px+9, py+10, 3, 2);
+      break;
+    }
+    case T.SNOW: {
+      c.fillStyle = '#e0eef8';
+      c.fillRect(px+1,py+1,T16-2,T16-2);
+      c.fillStyle = '#ffffff';
+      const s=hashXY(wx,wy);
+      c.fillRect(px+(s%12), py+(s%8), 2,2);
+      c.fillRect(px+(s%8)+4, py+(s%10)+3, 1,1);
+      break;
+    }
+    case T.SNOW_TREE: {
+      // Snow base
+      c.fillStyle = '#d0e4f0';
+      c.fillRect(px,py,T16,T16);
+      // Tree trunk
+      c.fillStyle = '#5a3a18';
+      c.fillRect(px+6,py+10,4,6);
+      // Tree body (3 layers)
+      c.fillStyle = '#1e4a12';
+      c.fillRect(px+4,py+8,8,4);
+      c.fillStyle = '#2a6018';
+      c.fillRect(px+3,py+5,10,5);
+      c.fillStyle = '#386824';
+      c.fillRect(px+2,py+2,12,5);
+      // Snow on tree
+      c.fillStyle = '#dce8f0';
+      c.fillRect(px+3,py+2,10,2);
+      c.fillRect(px+4,py+5,8,1);
+      c.fillRect(px+5,py+8,6,1);
+      break;
+    }
+    case T.CABIN_FLOOR: {
+      c.fillStyle = '#c09060';
+      c.fillRect(px,py,T16,3);
+      c.fillRect(px,py+6,T16,3);
+      c.fillRect(px,py+12,T16,3);
+      c.fillStyle = '#906030';
+      c.fillRect(px,py+3,T16,1);
+      c.fillRect(px,py+9,T16,1);
+      c.fillRect(px,py+15,T16,1);
+      break;
+    }
+    case T.CABIN_WALL: {
+      c.fillStyle = '#4a3020';
+      c.fillRect(px,py,T16,T16);
+      c.fillStyle = '#5a3828';
+      c.fillRect(px,py+4,T16,2);
+      c.fillRect(px,py+10,T16,2);
+      break;
+    }
+    case T.DARK_GRASS: {
+      c.fillStyle = '#223018';
+      c.fillRect(px,py,T16,T16);
+      const h=hashXY(wx,wy);
+      c.fillStyle = '#304828';
+      c.fillRect(px+(h%6), py+(h%4), 1, 4);
+      c.fillRect(px+(h%10)+6, py+(h%6)+1, 1, 3);
+      // random flowers
+      if ((h%5)===0) {
+        c.fillStyle = '#9060c0';
+        c.fillRect(px+(h%8)+4, py+(h%6)+3, 2, 2);
+      }
+      if ((h%7)===0) {
+        c.fillStyle = '#4080c0';
+        c.fillRect(px+(h%10)+2, py+(h%8)+4, 2, 2);
+      }
+      break;
+    }
+    case T.WATER: {
+      // animated water
+      const t = Date.now() / 800;
+      const wave = Math.sin(t + wx*0.5) * 0.5 + 0.5;
+      c.fillStyle = '#1848a0';
+      c.fillRect(px,py,T16,T16);
+      c.fillStyle = `rgba(80,140,220,${0.3+wave*0.2})`;
+      c.fillRect(px, py+2, T16, 3);
+      c.fillRect(px, py+10, T16, 3);
+      c.fillStyle = 'rgba(140,200,255,0.25)';
+      c.fillRect(px+2, py+1, 5, 1);
+      c.fillRect(px+9, py+8, 6, 1);
+      break;
+    }
+    case T.STAGE: {
+      c.fillStyle = '#280a3a';
+      c.fillRect(px,py,T16,T16);
+      c.fillStyle = '#380a50';
+      c.fillRect(px,py,T16,2);
+      c.fillRect(px,py+8,T16,2);
+      break;
+    }
+    case T.FLOWER: {
+      c.fillStyle = '#5a8a38';
+      c.fillRect(px,py,T16,T16);
+      const h=hashXY(wx,wy);
+      const fc=['#f070a0','#a060d0','#f0c040','#60b0f0'];
+      c.fillStyle = fc[h%4];
+      c.fillRect(px+(h%8)+4, py+(h%6)+4, 3, 3);
+      c.fillStyle = '#f8f0a0';
+      c.fillRect(px+(h%8)+5, py+(h%6)+5, 1, 1);
+      break;
+    }
+  }
+}
+
+function hashXY(x,y) { return (x*73856093)^(y*19349663)&0x7fffffff; }
+
+// ─── Sprite pixel art definitions ───────────────────────────
+// Each sprite: 8-char-wide × rows, each char = 2×2 pixels drawn
+// Color key:
+//  . transparent   H dark hair    S skin/face   E purple eye
+//  B black/dark    W white        R rose/pink   G green shirt
+//  N navy/dark     Y gold         T brown       P pink
+//  b blue          g dark green   r dark red    L lavender
+//  O outfitDark    V violet       A amber
+const PIX = 2; // scale: each "pixel" = 2×2 canvas pixels
+const PPAL = {
+  '.': null,
+  'H': '#1a0818', 'S': '#f0c89a', 'E': '#9b6fd4', 'B': '#0d0810',
+  'W': '#f8f0e8', 'R': '#c84070', 'G': '#4a8830', 'N': '#1a183a',
+  'Y': '#c9a84c', 'T': '#8b5e3c', 'P': '#e070a0', 'b': '#3a78c0',
+  'g': '#2a5020', 'r': '#7a1820', 'L': '#9878c0', 'O': '#2a1830',
+  'V': '#7a40a8', 'A': '#c09040', 'C': '#c8a888', 'M': '#e8a880',
+  'D': '#d89068', 'I': '#6040a0', 'F': '#d0e4f8', 'Q': '#88c868',
+  'K': '#f8c840', 'X': '#ffffff',
+};
+
+function drawSpr(c, dx, dy, rows) {
+  rows.forEach((row, ri) => {
+    for (let ci = 0; ci < row.length; ci++) {
+      const col = PPAL[row[ci]];
+      if (col) {
+        c.fillStyle = col;
+        c.fillRect(dx + ci*PIX, dy + ri*PIX, PIX, PIX);
+      }
+    }
+  });
+}
+
+// Sprites are 8-wide × variable height, each "pixel" = PIX×PIX
+const SPR = {
+  // ── Player (you) ──────────────────────────────────────────
+  you_s0: [ // facing south, frame 0
+    '..HHHH..',
+    '.HSSSSSH',  // wait, need to fix to 8 chars
+  ],
+};
+
+// Rebuild sprites properly at 8 chars wide
+SPR.you_s0 = [  // south frame 0
+  '..HHHH..',
+  '.HSSSSH.',  // S=lighter/whiter skin
+  '.HSCCSH.',  // C=slight shadow
+  '..HSSH..',
+  '.bFbFFb.',  // b=sky blue shirt, F=light blue highlight
+  '.bFbFFb.',
+  '..TT..T.',
+  '...T....',
+];
+SPR.you_s1 = [  // south frame 1
+  '..HHHH..',
+  '.HSSSSH.',
+  '.HSCCSH.',
+  '..HSSH..',
+  '.bFbFFb.',
+  '.bFbFFb.',
+  '.T..TT..',
+  '....T...',
+];
+SPR.you_n0 = [  // north
+  '..HHHH..',
+  '.HHHHHH.',
+  '.HHHHHH.',
+  '..HHHH..',
+  '.bFbFFb.',
+  '.bFbFFb.',
+  '..TT..T.',
+  '...T....',
+];
+SPR.you_e0 = [  // east
+  '..HHHH..',
+  '.HSSSSH.',
+  '..HSCSH.',
+  '..HSSH..',
+  '.bFFFFb.',
+  '.bFFFFb.',
+  '...T.T..',
+  '....T...',
+];
+SPR.you_w0 = [  // west
+  '..HHHH..',
+  '.HSSSSH.',
+  '.HSCSH..',
+  '..HSSH..',
+  '.bFFFFb.',
+  '.bFFFFb.',
+  '..T.T...',
+  '...T....',
+];
+
+// ── Winsey player sprites ─────────────────────────────────
+SPR.win_s0 = [
+  '.H...H..',  // cat ears
+  '.HHHHH..',
+  '.HCCCCH.',
+  '.HCeeCH.',  // e=purple eyes (small)
+  '..HCCH..',
+  '.OOBWOO.',  // black outfit, W=white patch
+  '.OOBWOO.',
+  '..OO.O..',
+];
+SPR.win_s0[3] = '.HCEECH.';  // fix eyes
+const eCol = 'E';
+SPR.win_s0 = [
+  '.H...H..',
+  '.HHHHH..',
+  '.HCCCH..',
+  '.HCECH.',  // hmm, only 7 chars
+  '..HCH...',
+  '.OOBWOO.',
+  '.OOOBOO.',
+  '..O..O..',
+];
+// Let me do this properly
+SPR.win_s0 = [
+  '.H...H..',
+  '.HHHHH..',
+  '.HCCCCH.',
+  '.HCEECH.',
+  '..HCCH..',
+  '.OOBWOO.',
+  '.OWBBWO.',
+  '..O..O..',
+];
+SPR.win_s1 = [
+  '.H...H..',
+  '.HHHHHH.',
+  '.HCCCCH.',
+  '.HCEECH.',
+  '..HCCH..',
+  '.OOBWOO.',
+  '.OWBBWO.',
+  '.O...OO.',
+];
+SPR.win_n0 = [
+  '.H...H..',
+  '.HHHHH..',
+  'HHHHHHHH',
+  '.HHHHH..',
+  '..HHHH..',
+  '.OOBWOO.',
+  '.OWBBWO.',
+  '..O..O..',
+];
+SPR.win_e0 = [
+  '.H...H..',
+  '.HHHHH..',
+  '.HCCCCH.',
+  '..HCEH..',
+  '..HCCH..',
+  '.OOBWOO.',
+  '.OWBBWO.',
+  '...O.O..',
+];
+SPR.win_w0 = [
+  '..H...H.',
+  '.HHHHH..',
+  '.HCCCCH.',
+  '..HECH..',
+  '..HCCH..',
+  '.OOBWOO.',
+  '.OWBBWO.',
+  '..O.O...',
+];
+
+// ── Small cat NPC ─────────────────────────────────────────
+SPR.cat0 = [
+  '.B...B..',
+  '.BWWWBB.',
+  'BWWEWWB.',
+  '.BWWWB..',
+  '..BBB...',
+  '..BBB...',
+  '..B.B...',
+  '...BBB..',
+];
+SPR.cat1 = [
+  '.B...B..',
+  '.BWWWBB.',
+  'BWWEWWB.',
+  '.BWWWB..',
+  '..BBB...',
+  '..BBB...',
+  '...B.B..',
+  '..BBB...',
+];
+
+// ── Vi NPC ───────────────────────────────────────────────
+SPR.vi_s0 = [
+  '.RRRRRR.',
+  'RPPPPPRR',
+  'RPPBPPPR',  // B=blue tattoo
+  '.RPPPR..',
+  '.rGGGGr.',
+  '.rGGGGr.',
+  '..rr.r..',
+  '...r.r..',
+];
+
+// ── Caitlyn NPC ──────────────────────────────────────────
+SPR.cait_s0 = [
+  '.bbbbbb.',
+  'bSSSSSbb',
+  'bSSESSSb',
+  '.bSSSb..',
+  '.bBBBBb.',
+  '.bBBBBb.',
+  '..bb.b..',
+  '...b.b..',
+];
+
+// ── Samoyed ───────────────────────────────────────────────
+SPR.sam0 = [
+  '..W...W.',
+  '.WWWWWW.',
+  'WFWWWFWW',
+  '.WWBWBW.',
+  '..WWWW..',
+  '.WWWWWW.',
+  '.WW..WW.',
+  '..W..W..',
+];
+SPR.sam1 = [
+  '..W...W.',
+  '.WWWWWW.',
+  'WFWWWFWW',
+  '.WWBWBW.',
+  '..WWWW..',
+  '.WWWWWW.',
+  '.WW.WW..',
+  '...W..W.',
+];
+
+// ── Yae Miko (Genshin) ────────────────────────────────────
+SPR.yae_s0 = [
+  '.P...P..',  // fox ears, pink
+  '.PPPPP..',  // pink hair
+  '.PSSSP..',  // face
+  '.PSRSP..',  // R=rose-pink eyes
+  '..PSSP..',  // chin
+  '.WPRPPW.',  // white shrine outfit with pink trim
+  '.WPRPPW.',
+  '..WP.P..',
+];
+
+// ── Raiden Shogun (Genshin) ───────────────────────────────
+SPR.rai_s0 = [
+  '..IIII..',  // dark purple hair
+  '.IIIIII.',
+  '.ISSSI..',  // face
+  '.ISESI..',  // E=purple eye
+  '..ISSI..',  // chin
+  '.VVBVVV.',  // purple outfit, B=dark center detail
+  '.IVVVVI.',
+  '..II.I..',
+];
+
+// ── Shima (grey+white cat) ────────────────────────────────
+SPR.shima0 = [
+  '.F...F..',  // grey ears
+  '.FFFFF..',
+  'FFWWWFF.',  // white face
+  '.FFBFF..',  // B=dark eyes/nose
+  '..FWF...',  // white chin
+  'FFWWWFF.',  // white belly
+  '..F.F...',
+  '...FFF..',
+];
+SPR.shima1 = [
+  '.F...F..',
+  '.FFFFF..',
+  'FFWWWFF.',
+  '.FFBFF..',
+  '..FWF...',
+  'FFWWWFF.',
+  '...F.F..',
+  '..FFF...',
+];
+
+// ── Kafka (Honkai Star Rail) ──────────────────────────────
+SPR.kafka_s0 = [
+  '..HHHH..',  // dark hair
+  '.HHHVHH.',  // purple highlight
+  '.HSSSH..',  // face
+  '.HSESH..',  // E=purple eye
+  '..HSSH..',  // chin
+  '.OOVVOO.',  // dark outfit, V=violet trim
+  '.OOVVOO.',
+  '..OO.O..',
+];
+
+// ── Big strawberry birthday cake (3-tier, 16 rows) ───────
+SPR.big_cake = [
+  '.K.K.K..',  // candle flames
+  '.W.W.W..',  // candle bodies
+  '.WWWWWW.',  // top tier
+  '.WGRRWW.',  // strawberry: G=leaf R=berry
+  '.WWWWWW.',  // top tier body
+  'PPPPPPPP',  // pink cream divider
+  'WWWWWWWW',  // middle tier
+  'RrRWWRrR',  // strawberries (r=dark red seed)
+  'WWWWWWWW',  // middle tier
+  'PPPPPPPP',  // pink cream divider
+  'WWWWWWWW',  // bottom tier
+  'WRrRRrRW',  // strawberries
+  'WWWWWWWW',  // bottom tier
+  'PPPPPPPP',  // cream border
+  'AAAAAAAA',  // amber base
+  'YYYYYYYY',  // gold plate
+];
+
+// ── Gin tonic ─────────────────────────────────────────────
+SPR.gin_tonic = [
+  '..GGG...',  // lime garnish
+  '.NFFFNN.',  // glass rim (N=dark outline, F=light tonic)
+  '.NFFFFF.',  // tonic
+  '.NFbFNN.',  // ice cube tint (b=blue)
+  '..NFFN..',  // glass narrows
+  '...NN...',  // stem
+  '..NNNN..',  // base
+  '........',
+];
+
+// ── Sign ─────────────────────────────────────────────────
+SPR.sign = [
+  'YYYYYYYY',
+  'YYYYYYYY',
+  'YYYYYYYY',
+  'YYYYYYYY',
+  '...TT...',
+  '...TT...',
+  '...TT...',
+  '...TT...',
+];
+
+// ── Mailbox ──────────────────────────────────────────────
+SPR.mailbox = [
+  '.RRRRRR.',
+  'RRRRRRRR',
+  'RRRWRRRR',
+  'RRRRRRRR',
+  '.TTTTTT.',
+  '..TTTT..',
+  '..TTTT..',
+  '...TT...',
+];
+
+// ── Fireplace ────────────────────────────────────────────
+// ── Bed ───────────────────────────────────────────────────
+SPR.bed = [
+  'TTTTTTTT',  // headboard (brown wood)
+  'TWWWWWWT',  // pillow (white)
+  'TWWWWWWT',
+  'TLLLLLL T',  // blanket (lavender)
+  'TLLLLLL T',
+  'TLLLLLL T',
+  'TLLLLLL T',
+  'TTTTTTTT',  // footboard
+];
+
+// ── Laptop ───────────────────────────────────────────────
+SPR.laptop = [
+  '........',
+  '.NNNNNN.',
+  '.NbbbbN.',
+  '.NbbbbN.',
+  '.NNNNNN.',
+  'NNNNNNNN',
+  '........',
+  '........',
+];
+SPR.laptop[8] = undefined; // 8 rows max
+SPR.laptop = SPR.laptop.slice(0,7);
+
+// ── Stage platform ───────────────────────────────────────
+SPR.stage_plat = [
+  'VVVVVVVV',
+  'VVVVVVVV',
+  'IIIIIIII',
+  'IIIIIIII',
+  'NNNNNNNN',
+  'NNNNNNNN',
+  'NNNNNNNN',
+  'NNNNNNNN',
+];
+
+// ─── Objects (interactive entities on map) ──────────────────
+// Each: { tx, ty, spr, label, solid, dialogue? }
+const OBJECTS = [
+  // Big strawberry birthday cake + gin tonic (center)
+  { tx:19, ty:11, spr:'big_cake',  solid:true,  label:'birthday_cake' },
+  { tx:21, ty:12, spr:'gin_tonic', solid:true,  label:'gin_tonic' },
+  // Signs
+  { tx:15, ty:9,  spr:'sign',      solid:true,  label:'sign_welcome' },
+  { tx:25, ty:9,  spr:'sign',      solid:true,  label:'sign_forest' },
+  { tx:5,  ty:15, spr:'sign',      solid:true,  label:'sign_cabin' },
+  { tx:34, ty:15, spr:'sign',      solid:true,  label:'sign_stage' },
+  { tx:19, ty:21, spr:'sign',      solid:true,  label:'sign_meadow' },
+  // Cabin interior
+  { tx:3,  ty:17, spr:'bed',       solid:true,  label:'bed' },
+  { tx:7,  ty:17, spr:'laptop',    solid:true,  label:'laptop' },
+  // Mailbox
+  { tx:22, ty:10, spr:'mailbox',   solid:true,  label:'mailbox' },
+];
+
+// ─── NPCs ────────────────────────────────────────────────────
+// sprs: [frame0, frame1], spd = wander speed
+let npcs = [
+  { tx:14, ty:14, dx:0, dy:0, sprs:['you_s0','you_s1'],
+    faceSpr: ['you_s0','you_n0','you_e0','you_s0'],
+    name:'Xinran',  color:'#c080ff',
+    dialogueKey:'xinran', dialogueIdx:0,
+    wander:false },
+  { tx:25, ty:12, dx:0, dy:0, sprs:['yae_s0','yae_s0'],
+    name:'Yae Miko', color:'#ff88cc',
+    dialogueKey:'yae', dialogueIdx:0,
+    wander:false },
+  { tx:27, ty:12, dx:0, dy:0, sprs:['rai_s0','rai_s0'],
+    name:'Raiden Shogun', color:'#9966ee',
+    dialogueKey:'raiden', dialogueIdx:0,
+    wander:false },
+  { tx:35, ty:12, dx:0, dy:0, sprs:['vi_s0','vi_s0'],
+    name:'Vi',    color:'#ff8080', dialogueKey:'vi',      dialogueIdx:0, wander:false },
+  { tx:37, ty:12, dx:0, dy:0, sprs:['cait_s0','cait_s0'],
+    name:'Caitlyn', color:'#80c0ff', dialogueKey:'caitlyn', dialogueIdx:0, wander:false },
+  { tx:8,  ty:17, dx:0, dy:0, sprs:['shima0','shima1'],
+    name:'Shima', color:'#c0d8e8',
+    dialogueKey:'shima', dialogueIdx:0,
+    wander:true },
+  { tx:19, ty:22, dx:0, dy:0, sprs:['kafka_s0','kafka_s0'],
+    name:'Kafka', color:'#cc88ee',
+    dialogueKey:'kafka', dialogueIdx:0,
+    wander:false },
+];
+
+// ─── Dialogue content ────────────────────────────────────────
+// ── Samoyed pack (20 dogs, scattered across world) ──────────
+[
+  [17, 3,  'sam_01'], [20, 4,  'sam_02'], [15, 6,  'sam_03'], [23, 5,  'sam_04'],
+  [16,13,  'sam_05'], [20,14,  'sam_06'], [23,12,  'sam_07'], [18,10,  'sam_08'], [21,11,  'sam_09'],
+  [ 5,15,  'sam_10'], [ 9,16,  'sam_11'], [ 6,18,  'sam_12'],
+  [31,13,  'sam_13'], [33,15,  'sam_14'], [36,11,  'sam_15'], [38,14,  'sam_16'],
+  [14,21,  'sam_17'], [19,23,  'sam_18'], [24,21,  'sam_19'], [17,23,  'sam_20'],
+].forEach(([tx,ty,key]) => npcs.push({
+  tx, ty, dx:0, dy:0,
+  sprs:['sam0','sam1'],
+  name:'耶耶', color:'#e8e8f8',
+  dialogueKey:key, dialogueIdx:0,
+  wander:true,
+}));
+
+const DIALOGUES = {
+  xinran: [
+    ['Xinran', '诶嘿，哦哟 美女 你来辣'],
+    ['Xinran', '诶嘿，就是说这是一个赛博生日谷（问号）', '祝您玩得开心'],
+    ['Xinran', '诶嘿，如果没有其他问题', '欢迎稍后对我的服务做出评价'],
+  ],
+  yae: [
+    ['Yae Miko', '哎，寿星终于来了。'],
+    ['Yae Miko', '神明见过太多凡人的生辰——', '今天这个倒是头一次。', '有人做了整个世界来庆祝。'],
+    ['Yae Miko', '（斜眼瞟向旁边）', '将军也来了，说是"顺路"。', '我可不信。'],
+    ['Yae Miko', '（甩了甩尾巴）', '好了，别傻站着。', '生日快乐，Winsey。'],
+  ],
+  raiden: [
+    ['Raiden Shogun', '（转身，正视着你）'],
+    ['Raiden Shogun', '又过了一年。'],
+    ['Raiden Shogun', '我曾为永恒闭关五百年——', '而你的二十四年，', '是一段值得纪念的旅程。'],
+    ['Raiden Shogun', '……生日快乐。'],
+  ],
+  shima: [
+    ['Shima', '喵～'],
+    ['Shima', '（蹭了蹭你的腿）'],
+    ['Shima', '（盯着你不动）'],
+    ['Shima', '（满意地打了个呼噜）'],
+  ],
+  kafka: [
+    ['Kafka', '孩子，听我说。'],
+    ['Kafka', '生日，是一个人出现在这个宇宙里的纪念日。', '了不起的事。'],
+    ['Kafka', '（瞟了你一眼）', '星穹列车偶尔也停靠这种小地方。'],
+    ['Kafka', '你有没有兴趣加入我们？', '……开玩笑的。'],
+    ['Kafka', '（转身离去前）', '好好享受你的节日，孩子。'],
+  ],
+  vi: [
+    ['Vi', '（抱着臂，斜眼看你）'],
+    ['Vi', '生日快乐。'],
+    ['Vi', '蛋糕在那边，快去吃。', '别让我说第二遍。'],
+    ['Vi', '……好好的。'],
+  ],
+  caitlyn: [
+    ['Caitlyn', '"I see you."'],
+    ['Caitlyn', '生日快乐，Winsey。'],
+    ['Caitlyn', '皮尔托弗最准的狙击手——', '找这里也费了点功夫。'],
+    ['Caitlyn', '（微笑）', '值得。'],
+  ],
+  // ── 20 Samoyeds ──
+  sam_01: [['耶耶', '耶呜耶呜耶呜！！！']],
+  sam_02: [['耶耶', '……耶呜。']],
+  sam_03: [['耶耶', '耶呜……'], ['耶耶', '（若有所思）', '……耶呜。']],
+  sam_04: [['耶耶', '耶……（哈欠）……呜。']],
+  sam_05: [['耶耶', '耶呜！', '耶呜！', '耶呜！！']],
+  sam_06: [['耶耶', '耶～呜～']],
+  sam_07: [['耶耶', '耶呜耶呜耶呜耶呜耶呜耶呜耶呜耶呜耶呜耶呜！']],
+  sam_08: [['耶耶', '才不是特意来找你的。'], ['耶耶', '……耶呜。']],
+  sam_09: [['耶耶', '耶耶耶耶呜～', '（转圈）']],
+  sam_10: [['耶耶', '据本犬研究，', '耶呜即为真理。']],
+  sam_11: [['耶耶', '耶呜呜呜呜～']],
+  sam_12: [['耶耶', '耶呜。', '（在找零食）']],
+  sam_13: [['耶耶', '本萨摩谨以此耶呜，', '向阁下致以诚挚祝贺。']],
+  sam_14: [['耶耶', '耶呜耶呜♡']],
+  sam_15: [['耶耶', '……耶呜……'], ['耶耶', '（没有表情）']],
+  sam_16: [['耶耶', '耶呜！！', '（跳起来）']],
+  sam_17: [['耶耶', '嗯……', '耶呜。']],
+  sam_18: [['耶耶', '耶呜耶～', '（抖毛）']],
+  sam_19: [['耶耶', '呜……'], ['耶耶', '耶……'], ['耶耶', '呜……']],
+  sam_20: [['耶耶', '耶呜耶呜。', '（盯着远方）'], ['耶耶', '……耶呜。']],
+  birthday_cake: [
+    [null, '★  Happy 24th Birthday  ★'],
+    [null, '吴颖婵，生日快乐。', '愿你的24岁：', '充满猫咪、音乐、好剧。'],
+  ],
+  gin_tonic: [
+    [null, '🍋 金汤力，冰镇的。'],
+    [null, '气泡微微上升。', '生日快乐。'],
+  ],
+  sign_welcome: [
+    [null, '🏡  Winsey\'s Birthday Valley', 'March 28, 2026  ·  吴颖婵24岁生日'],
+  ],
+  sign_forest: [
+    [null, '→ 北方: 加拿大雪林', '极光下的山猫领地'],
+  ],
+  sign_cabin: [
+    [null, '← 西方: 追剧小屋', '《设计爱情》永远有你的一个座位'],
+  ],
+  sign_stage: [
+    [null, '→ 东方: 演唱会舞台', 'G-IDLE 特别专场'],
+  ],
+  sign_meadow: [
+    [null, '↓ 南方: 星光草原', '萤火虫与Szymborska的诗'],
+  ],
+  bed: [
+    [null, '（床上有一张纸条）'],
+    [null, 'huehuehue', '猜猜我是谁', '耶呜'],
+  ],
+  laptop: [
+    [null, '屏幕上——《设计爱情》第八集。'],
+    [null, '（决定性的表白场景）'],
+    [null, '此刻不需要任何语言。', '只需要纸巾。'],
+  ],
+  mailbox: [
+    [null, '📬 你有一封信！'],
+    [null, '诶嘿 美女 你好', '', '祝你生日快乐 🎂'],
+    [null, '很遗憾今年又不能在你的身边陪你过生日。'],
+    [null, '过去的一年，虽然我在SF 你在NY，', '几次见面都非常匆忙，', '但好在并没有削弱我们的友情。'],
+    [null, '很感谢美女酱在我最需要的时候', '一直陪着我。'],
+    [null, '我们都在各自的领域努力，', '一点点走向正轨的感觉真的很好。'],
+    [null, '祝你在新的一岁可以得偿所愿——', '顺利完成三个harshblue的semester，', '找到心仪的intern。'],
+    [null, '桀桀桀'],
+    [null, '天天开心，身体健康。', '', '你永远的朋友 / 温柔学姐 / 耶耶', 'xinran ✦'],
+  ],
+};
+
+// ─── Player ──────────────────────────────────────────────────
+const player = {
+  tx: 19.5, ty: 13.5, // tile position (float)
+  px: 0, py: 0,       // pixel position
+  dir: 's',           // n/s/e/w
+  moving: false,
+  frame: 0,
+  frameTimer: 0,
+  speed: 0.06,        // tiles per frame
+};
+
+// ─── Camera ──────────────────────────────────────────────────
+let cam = { x: 0, y: 0 };
+function updateCam() {
+  cam.x = player.tx * TILE - BASE_W / 2 + TILE / 2;
+  cam.y = player.ty * TILE - BASE_H / 2 + TILE;
+  cam.x = Math.max(0, Math.min(MW*TILE - BASE_W, cam.x));
+  cam.y = Math.max(0, Math.min(MH*TILE - BASE_H, cam.y));
+}
+
+// ─── Input ───────────────────────────────────────────────────
+const KEYS = {};
+document.addEventListener('keydown', e => {
+  KEYS[e.code] = true;
+  if (e.code === 'KeyE' || e.code === 'Space') {
+    e.preventDefault();
+    if (!gameRunning) { startGame(); return; }
+    handleInteract();
+  }
+  if (e.code === 'ArrowUp'||e.code === 'ArrowDown'||
+      e.code === 'ArrowLeft'||e.code === 'ArrowRight') e.preventDefault();
+});
+document.addEventListener('keyup', e => { KEYS[e.code] = false; });
+
+// ─── Dialogue state ──────────────────────────────────────────
+let dlg = {
+  active: false,
+  lines: [],       // array of strings for current "page"
+  pages: [],       // all pages
+  pageIdx: 0,
+  speaker: null,
+  portraitKey: null,
+  displayText: '', // typewriter state
+  charIdx: 0,
+  charTimer: 0,
+  done: false,
+};
+
+function openDialogue(pages, speaker, portraitKey) {
+  dlg.active    = true;
+  dlg.pages     = pages;
+  dlg.pageIdx   = 0;
+  dlg.speaker   = speaker;
+  dlg.portraitKey = portraitKey;
+  dlg.charIdx   = 0;
+  dlg.charTimer = 0;
+  dlg.done      = false;
+  startPage(0);
+}
+function startPage(idx) {
+  const page = dlg.pages[idx];
+  // first element may be speaker override (null = narration)
+  dlg.lines = page;
+  dlg.fullText = page.filter((_,i)=>i>0).join('\n'); // skip speaker element at [0]
+  dlg.speakerOverride = page[0];
+  dlg.charIdx = 0;
+  dlg.done = false;
+  dlg.displayText = '';
+}
+function advanceDlg() {
+  if (!dlg.active) return;
+  if (!dlg.done) {
+    // skip to end of page
+    dlg.charIdx = dlg.fullText.length;
+    dlg.displayText = dlg.fullText;
+    dlg.done = true;
+  } else {
+    dlg.pageIdx++;
+    if (dlg.pageIdx >= dlg.pages.length) {
+      dlg.active = false;
+    } else {
+      startPage(dlg.pageIdx);
+    }
+  }
+}
+
+function handleInteract() {
+  if (dlg.active) { advanceDlg(); return; }
+
+  // Find nearest NPC or object within 1.5 tiles
+  const px = player.tx, py = player.ty;
+
+  // Check NPCs
+  for (const npc of npcs) {
+    const dist = Math.hypot(npc.tx - px, npc.ty - py);
+    if (dist < 1.5) {
+      const key = npc.dialogueKey;
+      const lines = DIALOGUES[key];
+      if (!lines) return;
+      const idx = npc.dialogueIdx % lines.length;
+      npc.dialogueIdx++;
+      const pages = lines.map(l => l); // each line is a page
+      // Restructure: each element in DIALOGUES[key] is already a page array
+      openDialogue([lines[idx]], npc.name, key);
+      return;
+    }
+  }
+  // Check objects
+  for (const obj of OBJECTS) {
+    const dist = Math.hypot(obj.tx + 0.5 - px, obj.ty + 0.5 - py);
+    if (dist < 1.5) {
+      const dlgData = DIALOGUES[obj.label];
+      if (!dlgData) return;
+      openDialogue(dlgData, null, obj.label);
+      return;
+    }
+  }
+}
+
+// ─── Collision helpers ───────────────────────────────────────
+function tileAt(tx, ty) {
+  const x = Math.floor(tx), y = Math.floor(ty);
+  if (x < 0 || x >= MW || y < 0 || y >= MH) return T.VOID;
+  return MAP_DATA[y][x];
+}
+function isSolid(tx, ty) {
+  if (SOLID.has(tileAt(tx, ty))) return true;
+  // Check objects
+  for (const obj of OBJECTS) {
+    if (obj.solid && Math.abs(obj.tx + 0.5 - tx) < 0.6 && Math.abs(obj.ty + 0.5 - ty) < 0.6) return true;
+  }
+  return false;
+}
+
+// ─── NPC wandering ───────────────────────────────────────────
+let npcWanderTimer = 0;
+function updateNPCs(dt) {
+  npcWanderTimer += dt;
+  if (npcWanderTimer > 2000) {
+    npcWanderTimer = 0;
+    for (const npc of npcs) {
+      if (!npc.wander) continue;
+      const dirs = [[0,-1],[0,1],[-1,0],[1,0],[0,0],[0,0]];
+      const d = dirs[Math.floor(Math.random()*dirs.length)];
+      npc._nextTx = npc.tx + d[0];
+      npc._nextTy = npc.ty + d[1];
+    }
+  }
+  for (const npc of npcs) {
+    if (!npc.wander || !npc._nextTx) continue;
+    const dx = npc._nextTx - npc.tx;
+    const dy = npc._nextTy - npc.ty;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 0.05) continue;
+    const step = 0.02;
+    const nx = npc.tx + dx/dist * step;
+    const ny = npc.ty + dy/dist * step;
+    if (!isSolid(nx, ny)) { npc.tx = nx; npc.ty = ny; }
+  }
+}
+
+// ─── Tile Rendering (world) ──────────────────────────────────
+function worldToScreen(tx, ty) {
+  return { x: tx * TILE - cam.x, y: ty * TILE - cam.y };
+}
+function screenToTile(sx, sy) {
+  return { tx: (sx + cam.x) / TILE, ty: (sy + cam.y) / TILE };
+}
+
+// ─── Particle systems ────────────────────────────────────────
+const particles = [];
+function spawnParticles() {
+  // Snow in forest area
+  if (player.ty < 8 && Math.random() < 0.3) {
+    particles.push({
+      x: Math.random() * BASE_W, y: -5,
+      vx: (Math.random()-0.5)*0.5, vy: 0.6+Math.random()*0.4,
+      size: 1+Math.random()*2, life: 1, type:'snow'
+    });
+  }
+  // Fireflies in meadow
+  if (player.ty > 19 && Math.random() < 0.1) {
+    particles.push({
+      x: Math.random()*BASE_W, y: BASE_H - Math.random()*120,
+      vx: (Math.random()-0.5)*0.3, vy: -0.2-Math.random()*0.3,
+      size: 2, life: 1, maxLife: 180+Math.random()*120, age:0, type:'firefly'
+    });
+  }
+}
+function updateParticles() {
+  for (let i = particles.length-1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy;
+    if (p.type === 'snow') {
+      if (p.y > BASE_H) particles.splice(i,1);
+    } else if (p.type === 'firefly') {
+      p.age++;
+      p.life = Math.sin(p.age / 30) * 0.5 + 0.5;
+      if (p.age > p.maxLife) particles.splice(i,1);
+    }
+  }
+}
+function drawParticles(c) {
+  for (const p of particles) {
+    if (p.type === 'snow') {
+      c.fillStyle = `rgba(220,235,248,${p.life*0.8})`;
+      c.fillRect(p.x, p.y, p.size, p.size);
+    } else if (p.type === 'firefly') {
+      c.fillStyle = `rgba(180,255,120,${p.life*0.8})`;
+      c.fillRect(p.x-1, p.y-1, 3, 3);
+      c.fillStyle = `rgba(220,255,180,${p.life*0.4})`;
+      c.fillRect(p.x-2, p.y-2, 5, 5);
+    }
+  }
+}
+
+// ─── Starry sky overlay (in meadow/forest zones) ─────────────
+const STARS = Array.from({length:80}, () => ({
+  x: Math.random()*BASE_W, y: Math.random()*(BASE_H*0.6),
+  r: Math.random(), twinkle: Math.random()*Math.PI*2
+}));
+function drawStars(c, alpha) {
+  if (alpha <= 0) return;
+  const t = Date.now()/1000;
+  for (const s of STARS) {
+    const tw = Math.sin(t*1.5 + s.twinkle) * 0.3 + 0.7;
+    c.fillStyle = `rgba(220,210,180,${alpha * tw * (0.4+s.r*0.6)})`;
+    const sz = s.r < 0.3 ? 1 : 2;
+    c.fillRect(s.x, s.y, sz, sz);
+  }
+}
+
+// Aurora animation for forest
+function drawAurora(c, alpha) {
+  if (alpha <= 0) return;
+  const t = Date.now()/3000;
+  c.save();
+  c.globalAlpha = alpha * 0.35;
+  // Green band
+  const gy = c.createLinearGradient(0, 20, 0, 90);
+  gy.addColorStop(0, 'transparent');
+  gy.addColorStop(0.3, `hsl(${160+Math.sin(t)*20},80%,35%)`);
+  gy.addColorStop(0.7, `hsl(${280+Math.cos(t*0.7)*30},60%,25%)`);
+  gy.addColorStop(1, 'transparent');
+  c.fillStyle = gy;
+  c.fillRect(0, 20, BASE_W, 70);
+  c.globalAlpha = alpha * 0.2;
+  const gy2 = c.createLinearGradient(0, 10, 0, 60);
+  gy2.addColorStop(0, 'transparent');
+  gy2.addColorStop(0.5, `hsl(${200+Math.sin(t*1.3)*15},90%,45%)`);
+  gy2.addColorStop(1, 'transparent');
+  c.fillStyle = gy2;
+  c.fillRect(0, 10, BASE_W, 50);
+  c.restore();
+}
+
+// Concert stage lights
+function drawConcertLights(c) {
+  const t = Date.now()/1000;
+  const lights = [
+    {x:0.2, col:'255,80,150'},
+    {x:0.4, col:'80,150,255'},
+    {x:0.6, col:'200,100,255'},
+    {x:0.8, col:'255,200,80'},
+  ];
+  for (const l of lights) {
+    const sx = l.x * BASE_W;
+    const pulse = Math.sin(t*2 + l.x*5) * 0.2 + 0.8;
+    const grad = c.createRadialGradient(sx,0, 5, sx, 60, 80);
+    grad.addColorStop(0, `rgba(${l.col},${0.6*pulse})`);
+    grad.addColorStop(1, 'transparent');
+    c.fillStyle = grad;
+    c.fillRect(sx-80, 0, 160, 100);
+  }
+}
+
+// ─── Portrait drawing for dialogue ───────────────────────────
+function drawPortrait(c, key, dx, dy, w, h) {
+  // Background
+  c.fillStyle = '#1a0828';
+  c.fillRect(dx, dy, w, h);
+  c.strokeStyle = '#8060a0';
+  c.lineWidth = 1;
+  c.strokeRect(dx, dy, w, h);
+
+  const scale = Math.min(w, h) / 20;
+  const ox = dx + w/2 - 8*scale/2;
+  const oy = dy + h/2 - 8*scale/2 + 2;
+
+  // Draw appropriate character face
+  const faceSprites = {
+    'xinran':     ['you_s0'],
+    'yae':        ['yae_s0'],
+    'raiden':     ['rai_s0'],
+    'vi':         ['vi_s0'],
+    'caitlyn':    ['cait_s0'],
+    'shima':      ['shima0'],
+    'kafka':      ['kafka_s0'],
+    'sam':        ['sam0'],
+    'birthday_cake': null,
+    'gin_tonic':  null,
+    'mailbox':    null,
+    'sign_welcome': null,
+  };
+  const faceKey = key.startsWith('sam_') ? 'sam' : key;
+
+  const sprKey = faceSprites[faceKey];
+  if (sprKey && SPR[sprKey[0]]) {
+    const rows = SPR[sprKey[0]];
+    rows.forEach((row, ri) => {
+      for (let ci = 0; ci < row.length; ci++) {
+        const col = PPAL[row[ci]];
+        if (col) {
+          c.fillStyle = col;
+          c.fillRect(Math.round(ox+ci*scale), Math.round(oy+ri*scale), Math.ceil(scale), Math.ceil(scale));
+        }
+      }
+    });
+  } else {
+    // Generic icon
+    c.fillStyle = '#c9a84c';
+    c.font = `${h*0.5}px serif`;
+    c.textAlign = 'center';
+    c.fillText(key === 'mailbox' ? '📬' : '★', dx+w/2, dy+h*0.65);
+    c.textAlign = 'left';
+  }
+}
+
+// ─── HUD rendering ───────────────────────────────────────────
+function drawHUD() {
+  hctx.clearRect(0, 0, BASE_W, BASE_H);
+
+  // Top bar: date/season
+  hctx.fillStyle = 'rgba(5,0,15,0.75)';
+  hctx.fillRect(0, 0, BASE_W, 18);
+  hctx.fillStyle = '#c9a84c';
+  hctx.font = '8px monospace';
+  hctx.fillText('🌸 Birthday Spring  ·  March 28, 2026  ·  Winsey\'s Birthday Valley', 6, 12);
+
+  // Interaction hint
+  if (!dlg.active) {
+    const px = player.tx, py = player.ty;
+    let nearSomething = false;
+    for (const npc of npcs) {
+      if (Math.hypot(npc.tx-px,npc.ty-py)<1.5) { nearSomething=true; break; }
+    }
+    if (!nearSomething) for (const obj of OBJECTS) {
+      if (Math.hypot(obj.tx+0.5-px,obj.ty+0.5-py)<1.5) { nearSomething=true; break; }
+    }
+    if (nearSomething) {
+      hctx.fillStyle = 'rgba(5,0,15,0.8)';
+      hctx.fillRect(BASE_W/2-50, BASE_H-30, 100, 18);
+      hctx.strokeStyle = '#c9a84c';
+      hctx.lineWidth=1;
+      hctx.strokeRect(BASE_W/2-50, BASE_H-30, 100, 18);
+      hctx.fillStyle = '#e8d8a8';
+      hctx.textAlign='center';
+      hctx.font='8px monospace';
+      hctx.fillText('[E] Interact', BASE_W/2, BASE_H-18);
+      hctx.textAlign='left';
+    }
+  }
+
+  // Dialogue box
+  if (dlg.active) {
+    const BOX_H = 80, BOX_Y = BASE_H - BOX_H - 2;
+    const PORT_W = 70;
+
+    // Box background
+    hctx.fillStyle = 'rgba(5,0,12,0.92)';
+    hctx.fillRect(0, BOX_Y, BASE_W, BOX_H+2);
+    hctx.strokeStyle = '#604880';
+    hctx.lineWidth = 1;
+    hctx.strokeRect(0, BOX_Y, BASE_W, BOX_H+2);
+    hctx.strokeStyle = '#c9a84c';
+    hctx.strokeRect(1, BOX_Y+1, BASE_W-2, BOX_H);
+
+    // Portrait
+    drawPortrait(hctx, dlg.portraitKey, 4, BOX_Y+4, PORT_W, BOX_H-8);
+
+    // Speaker name
+    const spk = dlg.speakerOverride !== undefined ? dlg.speakerOverride : dlg.speaker;
+    if (spk) {
+      hctx.fillStyle = '#1a0828';
+      hctx.fillRect(PORT_W+8, BOX_Y+2, 80, 14);
+      hctx.strokeStyle = '#604880';
+      hctx.lineWidth=1;
+      hctx.strokeRect(PORT_W+8, BOX_Y+2, 80, 14);
+      hctx.fillStyle = npcColors[spk] || '#c9a84c';
+      hctx.font = 'bold 8px monospace';
+      hctx.fillText(spk, PORT_W+12, BOX_Y+12);
+    }
+
+    // Dialogue text (typewriter)
+    hctx.fillStyle = '#e8d8c8';
+    hctx.font = '8px monospace';
+    const lines = dlg.displayText.split('\n');
+    lines.forEach((line, i) => {
+      hctx.fillText(line, PORT_W+10, BOX_Y+22+i*12);
+    });
+
+    // Advance arrow
+    if (dlg.done) {
+      const t = Date.now()/500;
+      hctx.fillStyle = `rgba(201,168,76,${0.5+Math.sin(t)*0.5})`;
+      hctx.fillText('▼', BASE_W-14, BOX_Y+BOX_H-6);
+    }
+  }
+}
+
+// NPC name → color
+const npcColors = {
+  'Winsey':'#c080ff', 'Vi':'#ff9090', 'Caitlyn':'#90c8ff',
+  '猫咪A':'#f0c890', '猫咪B':'#f0c890', '雪猫':'#d0e8f8',
+};
+
+// ─── Main render ─────────────────────────────────────────────
+function render() {
+  ctx.fillStyle = '#0a0010';
+  ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+  // ── Sky/atmosphere overlays ──────────────────────────────
+  const inForest = player.ty < 8;
+  const inMeadow = player.ty > 19;
+  const inConcert = player.tx > 30 && player.ty > 10 && player.ty < 19;
+
+  if (inForest) {
+    // Night sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, BASE_H*0.6);
+    sky.addColorStop(0, '#050315');
+    sky.addColorStop(1, '#0a0820');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    drawStars(ctx, 0.9);
+    drawAurora(ctx, 0.8);
+  } else if (inMeadow) {
+    const sky = ctx.createLinearGradient(0, 0, 0, BASE_H);
+    sky.addColorStop(0, '#080420');
+    sky.addColorStop(0.5, '#0a0818');
+    sky.addColorStop(1, '#150820');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    drawStars(ctx, 0.7);
+  } else if (inConcert) {
+    drawConcertLights(ctx);
+  }
+
+  // ── Tilemap ──────────────────────────────────────────────
+  const startX = Math.max(0, Math.floor(cam.x / TILE));
+  const startY = Math.max(0, Math.floor(cam.y / TILE));
+  const endX   = Math.min(MW, startX + Math.ceil(BASE_W/TILE) + 2);
+  const endY   = Math.min(MH, startY + Math.ceil(BASE_H/TILE) + 2);
+
+  for (let ty = startY; ty < endY; ty++) {
+    for (let tx = startX; tx < endX; tx++) {
+      const ttype = MAP_DATA[ty][tx];
+      const sx = tx * TILE - cam.x;
+      const sy = ty * TILE - cam.y;
+      drawTile(ctx, sx, sy, ttype, tx, ty);
+    }
+  }
+
+  // ── Objects ──────────────────────────────────────────────
+  for (const obj of OBJECTS) {
+    const s = worldToScreen(obj.tx, obj.ty);
+    if (s.x < -TILE || s.x > BASE_W || s.y < -TILE || s.y > BASE_H) continue;
+    const rows = SPR[obj.spr];
+    if (rows) drawSpr(ctx, s.x, s.y, rows);
+  }
+
+  // ── Entities (sorted by Y for depth) ─────────────────────
+  const entities = [...npcs, { isSelf:true, tx:player.tx, ty:player.ty }];
+  entities.sort((a,b) => a.ty - b.ty);
+
+  for (const e of entities) {
+    const s = worldToScreen(e.tx - 0.5, e.ty - 1);
+    if (s.x < -32 || s.x > BASE_W+32 || s.y < -40 || s.y > BASE_H+40) continue;
+
+    if (e.isSelf) {
+      // Draw player (Winsey)
+      const dirMap = { s:'win_s', n:'win_n', e:'win_e', w:'win_w' };
+      const base = dirMap[player.dir] || 'you_s';
+      const frame = player.moving ? player.frame : 0;
+      const sprKey = base + frame;
+      const rows = SPR[sprKey] || SPR[base+'0'];
+      if (rows) drawSpr(ctx, Math.round(s.x), Math.round(s.y), rows);
+    } else {
+      // Draw NPC
+      const frame = Math.floor(Date.now() / 500) % 2;
+      const rows = SPR[e.sprs[frame]];
+      if (rows) drawSpr(ctx, Math.round(s.x), Math.round(s.y), rows);
+
+      // Name label on hover (when near)
+      if (Math.hypot(e.tx - player.tx, e.ty - player.ty) < 2) {
+        const lx = s.x + 8 - (e.name.length * 4) / 2;
+        const ly = s.y - 4;
+        ctx.fillStyle = 'rgba(5,0,15,0.75)';
+        ctx.fillRect(lx-2, ly-9, e.name.length*5+4, 11);
+        ctx.fillStyle = e.color || '#e8d8a8';
+        ctx.font = '8px monospace';
+        ctx.fillText(e.name, lx, ly);
+      }
+    }
+  }
+
+  // ── Particles ────────────────────────────────────────────
+  drawParticles(ctx);
+
+  // ── Cabin interior warmth overlay ────────────────────────
+  if (player.ty >= 15 && player.ty <= 18 && player.tx >= 0 && player.tx < 12) {
+    ctx.fillStyle = 'rgba(180,80,20,0.06)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+  }
+
+  // ── HUD ──────────────────────────────────────────────────
+  drawHUD();
+}
+
+// ─── Update loop ─────────────────────────────────────────────
+let lastTime = 0;
+function update(now) {
+  const dt = now - lastTime;
+  lastTime = now;
+
+  if (!gameRunning) {
+    renderTitle();
+    requestAnimationFrame(update);
+    return;
+  }
+
+  // Typewriter effect
+  if (dlg.active && !dlg.done) {
+    dlg.charTimer += dt;
+    const CHAR_DELAY = 30; // ms per character
+    while (dlg.charTimer >= CHAR_DELAY && dlg.charIdx < dlg.fullText.length) {
+      dlg.charTimer -= CHAR_DELAY;
+      dlg.charIdx++;
+      dlg.displayText = dlg.fullText.slice(0, dlg.charIdx);
+    }
+    if (dlg.charIdx >= dlg.fullText.length) dlg.done = true;
+  }
+
+  if (!dlg.active) {
+    // Player movement
+    let mx = 0, my = 0;
+    if (KEYS['ArrowLeft']  || KEYS['KeyA']) { mx = -1; player.dir='w'; }
+    if (KEYS['ArrowRight'] || KEYS['KeyD']) { mx =  1; player.dir='e'; }
+    if (KEYS['ArrowUp']    || KEYS['KeyW']) { my = -1; player.dir='n'; }
+    if (KEYS['ArrowDown']  || KEYS['KeyS']) { my =  1; player.dir='s'; }
+
+    if (mx !== 0 && my !== 0) { mx *= 0.707; my *= 0.707; }
+    player.moving = (mx !== 0 || my !== 0);
+
+    if (player.moving) {
+      const spd = player.speed;
+      const nx = player.tx + mx * spd;
+      const ny = player.ty + my * spd;
+      // Separate axis collision
+      if (!isSolid(nx, player.ty)) player.tx = nx;
+      if (!isSolid(player.tx, ny)) player.ty = ny;
+      player.tx = Math.max(0.5, Math.min(MW-0.5, player.tx));
+      player.ty = Math.max(0.5, Math.min(MH-0.5, player.ty));
+
+      // Walk animation
+      player.frameTimer += dt;
+      if (player.frameTimer > 250) {
+        player.frameTimer = 0;
+        player.frame = player.frame === 0 ? 1 : 0;
+      }
+    }
+
+    updateNPCs(dt);
+    spawnParticles();
+    updateParticles();
+  }
+
+  updateCam();
+  render();
+  requestAnimationFrame(update);
+}
+
+// ─── Game start ──────────────────────────────────────────────
+let gameRunning = false;
+
+// ── Pixel art title screen ────────────────────────────────────
+const titleStars = Array.from({length: 70}, () => ({
+  x: Math.floor(Math.random() * BASE_W),
+  y: Math.floor(Math.random() * BASE_H),
+  size: Math.random() < 0.25 ? 2 : 1,
+  phase: Math.random() * Math.PI * 2,
+  speed: 0.6 + Math.random() * 1.8,
+  col: ['#c9a84c','#c9a84c','#9b6fd4','#e070a0','#f8f0e8'][Math.floor(Math.random()*5)],
+}));
+
+function drawSprScaled(c, dx, dy, rows, scale) {
+  rows.forEach((row, ri) => {
+    for (let ci = 0; ci < row.length; ci++) {
+      const col = PPAL[row[ci]];
+      if (col) {
+        c.fillStyle = col;
+        c.fillRect(dx + ci * scale, dy + ri * scale, scale, scale);
+      }
+    }
+  });
+}
+
+function renderTitle() {
+  const t = Date.now() / 1000;
+
+  // Background
+  ctx.fillStyle = '#0a0010';
+  ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+  // Aurora band at top
+  const aur = ctx.createLinearGradient(0, 0, 0, 80);
+  aur.addColorStop(0, 'rgba(40,10,80,0.9)');
+  aur.addColorStop(0.5, `rgba(${60+Math.sin(t*0.7)*20},${20+Math.sin(t*0.5)*10},${120+Math.sin(t*0.9)*30},0.5)`);
+  aur.addColorStop(1, 'rgba(10,0,16,0)');
+  ctx.fillStyle = aur;
+  ctx.fillRect(0, 0, BASE_W, 80);
+
+  // Pixel stars
+  for (const s of titleStars) {
+    const alpha = 0.15 + (Math.sin(t * s.speed + s.phase) * 0.5 + 0.5) * 0.65;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = s.col;
+    ctx.fillRect(s.x, s.y, s.size, s.size);
+  }
+  ctx.globalAlpha = 1;
+
+  // Panel
+  const PW = 340, PH = 210;
+  const PX = (BASE_W - PW) / 2, PY = (BASE_H - PH) / 2 - 10;
+
+  ctx.fillStyle = 'rgba(8,0,18,0.92)';
+  ctx.fillRect(PX, PY, PW, PH);
+
+  // Gold pixel border (2px)
+  const BC = '#c9a84c';
+  ctx.fillStyle = BC;
+  ctx.fillRect(PX,       PY,       PW, 2);
+  ctx.fillRect(PX,       PY+PH-2,  PW, 2);
+  ctx.fillRect(PX,       PY,       2,  PH);
+  ctx.fillRect(PX+PW-2,  PY,       2,  PH);
+  // Pink corner accents
+  ctx.fillStyle = '#e070a0';
+  [[0,0],[PW-4,0],[0,PH-4],[PW-4,PH-4]].forEach(([ox,oy]) => {
+    ctx.fillRect(PX+ox, PY+oy, 4, 4);
+  });
+  // Inner border line (1px, dimmer)
+  ctx.fillStyle = 'rgba(201,168,76,0.18)';
+  ctx.fillRect(PX+4, PY+4, PW-8, 1);
+  ctx.fillRect(PX+4, PY+PH-5, PW-8, 1);
+  ctx.fillRect(PX+4, PY+4, 1, PH-8);
+  ctx.fillRect(PX+PW-5, PY+4, 1, PH-8);
+
+  // winsey.png centered in panel
+  const imgH = 96;
+  const sprY = PY + 14;
+  if (winseyImg.complete && winseyImg.naturalWidth > 0) {
+    const scale = imgH / winseyImg.naturalHeight;
+    const imgW = winseyImg.naturalWidth * scale;
+    ctx.drawImage(winseyImg, Math.round(BASE_W / 2 - imgW / 2), sprY, imgW, imgH);
+  }
+  const sprH = imgH;
+
+  // Title
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#c9a84c';
+  ctx.font = '14px monospace';
+  ctx.fillText("Winsey's Birthday Valley", BASE_W / 2, sprY + sprH + 18);
+
+  // Decorative dots either side of title
+  const tdots = ['◆','◆'];
+  ctx.fillStyle = '#e070a0';
+  ctx.font = '8px monospace';
+  ctx.fillText('◆', BASE_W/2 - 82, sprY + sprH + 18);
+  ctx.fillText('◆', BASE_W/2 + 80, sprY + sprH + 18);
+
+  // Subtitles
+  ctx.fillStyle = '#a89878';
+  ctx.font = '8px monospace';
+  ctx.fillText('吴颖婵的24岁生日世界', BASE_W / 2, sprY + sprH + 32);
+
+  ctx.fillStyle = '#5a4a30';
+  ctx.fillText('A Birthday Gift  ·  March 28, 2026', BASE_W / 2, sprY + sprH + 44);
+
+  // Divider
+  ctx.fillStyle = 'rgba(201,168,76,0.3)';
+  ctx.fillRect(PX + 30, sprY + sprH + 52, PW - 60, 1);
+
+  // Blinking start prompt
+  if (Math.sin(t * 2.5) > 0) {
+    ctx.fillStyle = '#e8d8a8';
+    ctx.font = '8px monospace';
+    ctx.fillText('▶  Press E / Space to Begin  ◀', BASE_W / 2, sprY + sprH + 68);
+  }
+
+  // Sound reminder (blinking, slightly more visible)
+  ctx.fillStyle = Math.sin(t * 1.8) > 0.2 ? '#e070a0' : '#a04060';
+  ctx.font = '7px monospace';
+  ctx.fillText('♪ 记得打开声音，有音乐 ♪', BASE_W / 2, PY + PH - 22);
+
+  // Controls hint
+  ctx.fillStyle = '#3a2a18';
+  ctx.font = '6px monospace';
+  ctx.fillText('WASD / Arrows to move  ·  E or Space to interact', BASE_W / 2, PY + PH - 10);
+
+  ctx.textAlign = 'left';
+}
+
+function toggleMusic() {
+  const bgm = document.getElementById('bgm');
+  const btn = document.getElementById('music-btn');
+  if (bgm.paused) {
+    bgm.play();
+    btn.textContent = '♪ PAUSE';
+  } else {
+    bgm.pause();
+    btn.textContent = '♪ PLAY';
+  }
+}
+
+function startGame() {
+  document.getElementById('hud').style.display = 'block';
+  const btn = document.getElementById('music-btn');
+  btn.style.display = 'block';
+  const bgm = document.getElementById('bgm');
+  bgm.play().catch(() => {
+    // autoplay blocked — button still works
+    btn.textContent = '♪ PLAY';
+  });
+  gameRunning = true;
+  player.tx = 19.5;
+  player.ty = 13.5;
+  updateCam();
+}
+
+// Pre-start the loop (to keep canvas warm)
+requestAnimationFrame(update);
+</script>
+</body>
+</html>
